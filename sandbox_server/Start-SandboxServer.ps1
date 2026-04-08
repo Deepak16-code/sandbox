@@ -13,6 +13,7 @@ if (-not (Test-Path $VenvPython)) {
 }
 
 Write-Host "[SERVER-SETUP] Installing server dependencies..."
+& $VenvPython -m pip install --upgrade pip
 & $VenvPython -m pip install -r requirements.txt
 
 Write-Host "[SERVER-SETUP] Starting FastAPI sandbox server on port 8000..."

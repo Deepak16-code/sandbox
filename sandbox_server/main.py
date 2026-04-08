@@ -5,9 +5,8 @@ import hashlib
 import os
 import random
 import secrets
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, Dict, Optional, Tuple, Union
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
@@ -21,21 +20,24 @@ def ensure_upload_dir() -> None:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    ensure_upload_dir()
-    print(f"[SERVER] Upload folder ready: {UPLOAD_DIR}")
-    yield
-
-
 app = FastAPI(
     title="Private Cloud Sandbox Server",
     version="1.0.0",
-    lifespan=lifespan,
 )
 
 
-def clean_filename(filename: str | None) -> str:
+@app.on_event("startup")
+def on_startup() -> None:
+    ensure_upload_dir()
+    print(f"[SERVER] Upload folder ready: {UPLOAD_DIR}")
+
+
+def delete_file_if_exists(path: Path) -> None:
+    if path.exists():
+        path.unlink()
+
+
+def clean_filename(filename: Optional[str]) -> str:
     original = Path(filename or "upload.bin").name.strip().replace("\x00", "")
     for character in WINDOWS_INVALID_FILENAME_CHARS:
         original = original.replace(character, "_")
@@ -63,14 +65,14 @@ def resolve_upload_path(filename: str) -> Path:
     return target
 
 
-def simulated_verdict() -> tuple[str, float]:
+def simulated_verdict() -> Tuple[str, float]:
     risk_score = round(random.random(), 3)
     verdict = "suspicious" if risk_score >= 0.6 else "safe"
     return verdict, risk_score
 
 
 @app.get("/")
-def root() -> dict[str, str]:
+def root() -> Dict[str, str]:
     return {
         "status": "running",
         "service": "private-cloud-sandbox",
@@ -80,7 +82,7 @@ def root() -> dict[str, str]:
 
 
 @app.post("/upload")
-async def upload(file: UploadFile = File(...)) -> dict[str, float | int | str]:
+async def upload(file: UploadFile = File(...)) -> Dict[str, Union[float, int, str]]:
     ensure_upload_dir()
 
     if not file.filename:
@@ -109,13 +111,11 @@ async def upload(file: UploadFile = File(...)) -> dict[str, float | int | str]:
                 output.write(chunk)
 
     except HTTPException:
-        if target_path.exists():
-            target_path.unlink(missing_ok=True)
+        delete_file_if_exists(target_path)
         print(f"[SERVER] Upload rejected and cleaned up: {server_filename}")
         raise
     except Exception as exc:
-        if target_path.exists():
-            target_path.unlink(missing_ok=True)
+        delete_file_if_exists(target_path)
         print(f"[SERVER] Upload failed: {server_filename}: {exc}")
         raise HTTPException(status_code=500, detail=f"Upload failed: {exc}") from exc
     finally:
@@ -142,7 +142,7 @@ async def upload(file: UploadFile = File(...)) -> dict[str, float | int | str]:
 
 
 @app.post("/delete/{filename}")
-def delete(filename: str) -> dict[str, bool | str]:
+def delete(filename: str) -> Dict[str, Any]:
     ensure_upload_dir()
     target_path = resolve_upload_path(filename)
 
